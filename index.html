@@ -666,6 +666,76 @@
       box-shadow: 0 0 0 2px var(--teal-50);
     }
 
+    /* Nota por bloque */
+    .block-note-wrap {
+      padding: 0 var(--s-4) var(--s-3);
+      display: flex;
+      align-items: center;
+      gap: var(--s-2);
+    }
+    .block-note-input {
+      flex: 1;
+      height: 32px;
+      border: 1px solid var(--line-2);
+      border-left: 3px solid var(--teal);
+      border-radius: var(--r-sm);
+      padding: 0 10px;
+      background: var(--surface-2);
+      font: 600 13px var(--font);
+      color: var(--ink);
+      outline: none;
+    }
+    .block-note-input:focus {
+      background: var(--surface);
+      border-color: var(--teal);
+    }
+
+    .pdf-block-note {
+      margin-top: 6px;
+      padding: 4px 10px;
+      border-left: 3px solid var(--ink-2);
+      background: var(--surface-2);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-2);
+      border-radius: 0 4px 4px 0;
+    }
+
+    /* Aviso Toast de Deshacer (Suite Mandala) */
+    .undo-toast {
+      position: fixed;
+      bottom: 20px;
+      right: 24px;
+      background: #1c1f22;
+      color: #fff;
+      border-left: 4px solid var(--teal);
+      border-radius: var(--r-sm);
+      box-shadow: var(--sh-3);
+      padding: 10px 14px;
+      display: none;
+      align-items: center;
+      gap: 12px;
+      z-index: 900;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .undo-toast.visible {
+      display: inline-flex;
+    }
+    .undo-toast-btn {
+      border: 1px solid rgba(255,255,255,0.25);
+      background: rgba(255,255,255,0.1);
+      color: #fff;
+      border-radius: var(--r-sm);
+      padding: 4px 10px;
+      font: 700 12px var(--font);
+      cursor: pointer;
+    }
+    .undo-toast-btn:hover {
+      background: var(--teal);
+      border-color: var(--teal);
+    }
+
     /* =======================================================================
        MODALES NATIVOS (<dialog>)
        ======================================================================= */
@@ -775,6 +845,9 @@
         <p id="project-subtitle"></p>
       </div>
       <div class="ds-ph-actions">
+        <button type="button" class="ds-btn ds-btn-secondary sm" id="undo-btn" onclick="performUndo()" disabled title="Deshacer última eliminación (Ctrl+Z)">
+          ↶ Deshacer
+        </button>
         <label class="ds-btn ds-btn-secondary sm" style="cursor: pointer;">
           <input type="checkbox" id="chk-pizarra-pdf" onchange="toggleIncludePizarra(this.checked)">
           <span>Incluir Pizarra en PDF</span>
@@ -987,6 +1060,12 @@
     </form>
   </dialog>
 
+  <!-- TOAST DE DESHACER (SUITE MANDALA) -->
+  <div id="undo-toast" class="undo-toast" role="status" aria-live="polite">
+    <span id="undo-toast-text">Elemento eliminado</span>
+    <button type="button" class="undo-toast-btn" onclick="performUndo()">↶ Deshacer</button>
+  </div>
+
   <script>
     // Progressive enhancement fallback for <dialog closedby="any">
     if (!('closedBy' in HTMLDialogElement.prototype)) {
@@ -1010,6 +1089,60 @@
     let activeTab = 'score';
     let activeSeasonIndex = 0;
     let saveDebounceTimer = null;
+    let undoStack = [];
+    let undoToastTimer = null;
+
+    function pushUndoSnapshot(label) {
+      undoStack.push({
+        projects: JSON.parse(JSON.stringify(projects)),
+        activeId,
+        activeSeasonIndex,
+        label: label || 'Acción deshecha'
+      });
+      if (undoStack.length > 30) undoStack.shift();
+      updateUndoButton();
+      showUndoToast(label);
+    }
+
+    function updateUndoButton() {
+      const btn = document.getElementById('undo-btn');
+      if (btn) btn.disabled = undoStack.length === 0;
+    }
+
+    function showUndoToast(label) {
+      const toast = document.getElementById('undo-toast');
+      const txt = document.getElementById('undo-toast-text');
+      if (!toast || !txt) return;
+      txt.textContent = label || 'Elemento eliminado';
+      toast.classList.add('visible');
+      clearTimeout(undoToastTimer);
+      undoToastTimer = setTimeout(() => {
+        toast.classList.remove('visible');
+      }, 6500);
+    }
+
+    function performUndo() {
+      if (undoStack.length === 0) return;
+      const snap = undoStack.pop();
+      projects = snap.projects;
+      activeId = snap.activeId;
+      activeSeasonIndex = snap.activeSeasonIndex;
+      const toast = document.getElementById('undo-toast');
+      if (toast) toast.classList.remove('visible');
+      updateUndoButton();
+      saveState();
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        const tag = (document.activeElement?.tagName || '').toLowerCase();
+        const isEditable = document.activeElement?.isContentEditable || tag === 'input' || tag === 'textarea';
+        if (!isEditable && undoStack.length > 0) {
+          e.preventDefault();
+          performUndo();
+        }
+      }
+    });
 
     function escapeHtml(str) {
       return String(str ?? '')
@@ -1096,6 +1229,8 @@
           name: s.name || `Bloque ${sIdx + 1}`,
           chipClass,
           collapsed: Boolean(s.collapsed),
+          note: s.note || '',
+          showNote: Boolean(s.showNote || (s.note && String(s.note).trim())),
           measures
         };
       }) : [];
@@ -1608,6 +1743,7 @@
             </div>
             <div style="display: flex; gap: 6px; flex-wrap: wrap;">
               <button type="button" class="ds-btn ds-btn-secondary sm" onclick="addMeasureToSection(${secIdx})">+ Compás</button>
+              <button type="button" class="ds-btn ds-btn-secondary sm" onclick="toggleSectionNote(${secIdx})">${sec.showNote || (sec.note && sec.note.trim()) ? 'Nota' : '+ Nota'}</button>
               <button type="button" class="ds-btn ds-btn-secondary sm" onclick="duplicateSectionBlock(${secIdx})" title="Duplicar bloque">Duplicar</button>
               <button type="button" class="ds-btn ds-btn-secondary sm" onclick="moveSectionBlock(${secIdx}, -1)" title="Subir bloque">↑</button>
               <button type="button" class="ds-btn ds-btn-secondary sm" onclick="moveSectionBlock(${secIdx}, 1)" title="Bajar bloque">↓</button>
@@ -1649,7 +1785,7 @@
                                 class="beat-chord-input"
                                 value="${escapeHtml(displayedChord)}"
                                 placeholder="Acorde"
-                                onchange="updateBeatChord(${secIdx}, ${mIdx}, ${bIdx}, this.value)"
+                                oninput="updateBeatChord(${secIdx}, ${mIdx}, ${bIdx}, this)"
                               >
                               <div class="beat-pulse-mark">
                                 <span class="pulse-slash"></span>
@@ -1684,6 +1820,20 @@
               + Agregar compás
             </button>
           </div>
+
+          ${!sec.collapsed && (sec.showNote || (sec.note && sec.note.trim())) ? `
+            <div class="block-note-wrap">
+              <input
+                type="text"
+                id="block-note-in-${secIdx}"
+                class="block-note-input"
+                value="${escapeHtml(sec.note || '')}"
+                placeholder="Escribir nota para ${escapeHtml(sec.name)} (se imprime debajo de este bloque)..."
+                oninput="updateSectionNote(${secIdx}, this.value)"
+              >
+              <button type="button" class="measure-del-btn" onclick="clearSectionNote(${secIdx})" title="Quitar nota del bloque">✕</button>
+            </div>
+          ` : ''}
         </article>
       `).join('');
     }
@@ -1737,9 +1887,11 @@
             name: 'Intro',
             chipClass: 'teal',
             collapsed: false,
+            note: '',
+            showNote: false,
             measures: [
               { startBar: 'double', endBar: 'none', repeatTimes: 2, beats: ['', '', '', ''] },
-              { startBar: 'none', endBar: 'double', repeatTimes: 2, beats: ['', '', '', ''] }
+              { startBar: 'none', endBar: 'none', repeatTimes: 2, beats: ['', '', '', ''] }
             ]
           }
         ],
@@ -1755,13 +1907,12 @@
     function deleteProjectHandler(id) {
       const target = projects.find(x => x.id === id);
       if (!target) return;
-      if (confirm(`¿Eliminar la canción "${target.name}"?`)) {
-        projects = projects.filter(x => x.id !== id);
-        if (activeId === id) {
-          activeId = projects.length ? projects[0].id : null;
-        }
-        saveState();
+      pushUndoSnapshot(`Canción "${target.name}" eliminada`);
+      projects = projects.filter(x => x.id !== id);
+      if (activeId === id) {
+        activeId = projects.length ? projects[0].id : null;
       }
+      saveState();
     }
 
     function updateMeta(field, val) {
@@ -1863,6 +2014,7 @@
     function removeSeason(sIdx) {
       const p = getProj();
       if (!p) return;
+      pushUndoSnapshot(`Temporada ${sIdx + 1} eliminada`);
       p.seasons.splice(sIdx, 1);
       if (p.seasons.length === 0) p.seasons.push([]);
       if (activeSeasonIndex >= p.seasons.length) {
@@ -1874,6 +2026,9 @@
     function removeBlockFromSeason(sIdx, bIdx) {
       const p = getProj();
       if (!p) return;
+      const secId = p.seasons[sIdx][bIdx];
+      const secName = getSectionById(p, secId)?.name || 'Bloque';
+      pushUndoSnapshot(`${secName} quitado de Temporada ${sIdx + 1}`);
       p.seasons[sIdx].splice(bIdx, 1);
       saveState();
     }
@@ -1930,12 +2085,50 @@
         name,
         chipClass,
         collapsed: false,
+        note: '',
+        showNote: false,
         measures: [
           { startBar: 'double', endBar: 'none', repeatTimes: 2, beats: Array(beatsPerMeasure).fill('') },
-          { startBar: 'none', endBar: 'double', repeatTimes: 2, beats: Array(beatsPerMeasure).fill('') }
+          { startBar: 'none', endBar: 'none', repeatTimes: 2, beats: Array(beatsPerMeasure).fill('') }
         ]
       });
       document.getElementById('new-block-dialog').close();
+      saveState();
+    }
+
+    function toggleSectionNote(secIdx) {
+      const p = getProj();
+      if (!p) return;
+      const sec = p.sections[secIdx];
+      sec.collapsed = false;
+      sec.showNote = !sec.showNote;
+      saveState();
+      if (sec.showNote) {
+        setTimeout(() => {
+          const el = document.getElementById(`block-note-in-${secIdx}`);
+          if (el) el.focus();
+        }, 20);
+      }
+    }
+
+    function updateSectionNote(secIdx, val) {
+      const p = getProj();
+      if (!p) return;
+      p.sections[secIdx].note = val;
+      p.sections[secIdx].showNote = true;
+      saveState(false);
+      syncPdfPreview();
+    }
+
+    function clearSectionNote(secIdx) {
+      const p = getProj();
+      if (!p) return;
+      const sec = p.sections[secIdx];
+      if (sec.note && sec.note.trim()) {
+        pushUndoSnapshot(`Nota de "${sec.name}" eliminada`);
+      }
+      sec.note = '';
+      sec.showNote = false;
       saveState();
     }
 
@@ -1965,19 +2158,20 @@
       const p = getProj();
       if (!p) return;
       const sec = p.sections[secIdx];
-      if (confirm(`¿Eliminar el bloque "${sec.name}"?`)) {
-        p.sections.splice(secIdx, 1);
-        saveState();
-      }
+      pushUndoSnapshot(`Bloque "${sec.name}" eliminado`);
+      p.sections.splice(secIdx, 1);
+      saveState();
     }
 
     function addMeasureToSection(secIdx) {
       const p = getProj();
       if (!p) return;
       const beatsPerMeasure = getBeatsCountFromTime(p.meta.time);
-      p.sections[secIdx].collapsed = false;
-      p.sections[secIdx].measures.push({
-        startBar: 'none',
+      const sec = p.sections[secIdx];
+      sec.collapsed = false;
+      const isFirstMeasure = sec.measures.length === 0;
+      sec.measures.push({
+        startBar: isFirstMeasure ? 'double' : 'none',
         endBar: 'none',
         repeatTimes: 2,
         beats: Array(beatsPerMeasure).fill('')
@@ -1988,18 +2182,26 @@
     function deleteMeasureFromSection(secIdx, mIdx) {
       const p = getProj();
       if (!p) return;
-      p.sections[secIdx].measures.splice(mIdx, 1);
+      const sec = p.sections[secIdx];
+      pushUndoSnapshot(`Compás ${mIdx + 1} de "${sec.name}" eliminado`);
+      sec.measures.splice(mIdx, 1);
       saveState();
     }
 
-    function updateBeatChord(secIdx, mIdx, bIdx, val) {
+    function updateBeatChord(secIdx, mIdx, bIdx, inputEl) {
       const p = getProj();
       if (!p) return;
+      const val = typeof inputEl === 'string' ? inputEl : (inputEl?.value || '');
       const trimmed = val.trim();
-      // Si la canción está transpuesta, guardamos en la tonalidad original descontando el transposeOffset
       const baseChord = trimmed ? transposeChord(trimmed, -p.transposeOffset) : '';
       p.sections[secIdx].measures[mIdx].beats[bIdx] = baseChord;
-      saveState();
+
+      if (inputEl && typeof inputEl === 'object') {
+        const slot = inputEl.closest('.beat-slot');
+        if (slot) slot.classList.toggle('has-chord', Boolean(trimmed));
+      }
+      saveState(false);
+      syncPdfPreview();
     }
 
     function cycleBarline(secIdx, mIdx, side) {
@@ -2029,18 +2231,20 @@
     function applyTemplate(type) {
       const p = getProj();
       if (!p) return;
-      if (p.sections.length > 0 && !confirm('¿Reemplazar los bloques actuales por la plantilla seleccionada?')) return;
+      pushUndoSnapshot('Plantilla aplicada');
       const beatsPerMeasure = getBeatsCountFromTime(p.meta.time);
       const makeSec = (name, idx) => ({
         id: `sec-${Date.now()}-${idx}`,
         name,
         chipClass: chipPalette[idx % chipPalette.length],
         collapsed: false,
+        note: '',
+        showNote: false,
         measures: [
           { startBar: 'double', endBar: 'none', repeatTimes: 2, beats: Array(beatsPerMeasure).fill('') },
           { startBar: 'none', endBar: 'none', repeatTimes: 2, beats: Array(beatsPerMeasure).fill('') },
           { startBar: 'none', endBar: 'none', repeatTimes: 2, beats: Array(beatsPerMeasure).fill('') },
-          { startBar: 'none', endBar: 'double', repeatTimes: 2, beats: Array(beatsPerMeasure).fill('') }
+          { startBar: 'none', endBar: 'none', repeatTimes: 2, beats: Array(beatsPerMeasure).fill('') }
         ]
       });
 
@@ -2091,7 +2295,7 @@
           }).join('')}
         </div>
 
-        <!-- BLOQUES Y COMPASES CON X2 EXTERNO AL LADO DEL CIERRE DE CORCHETE (|] x2) -->
+        <!-- BLOQUES, COMPASES Y NOTA DEBAJO DE CADA BLOQUE -->
         ${p.sections.map(sec => `
           <div>
             <div style="font-size: 16px; font-weight: 800; margin-bottom: 8px; color: var(--teal-700);">${escapeHtml(sec.name)}</div>
@@ -2121,6 +2325,7 @@
                 `;
               }).join('')}
             </div>
+            ${sec.note && sec.note.trim() ? `<div class="pdf-block-note">${escapeHtml(sec.note.trim())}</div>` : ''}
           </div>
         `).join('')}
 
