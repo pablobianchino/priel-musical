@@ -190,14 +190,31 @@
 
     .season-row {
       display: flex;
-      align-items: center;
-      gap: var(--s-3);
+      flex-direction: column;
+      gap: var(--s-2);
       padding: var(--s-2) var(--s-3);
       background: var(--surface-2);
       border: 1px solid var(--line);
       border-radius: var(--r-sm);
       cursor: pointer;
       transition: border-color .15s, background .15s;
+    }
+
+    .season-row-main {
+      display: flex;
+      align-items: center;
+      gap: var(--s-3);
+      width: 100%;
+    }
+
+    .season-note-wrap {
+      display: flex;
+      align-items: center;
+      gap: var(--s-2);
+      padding-left: 117px;
+    }
+    @media (max-width: 760px) {
+      .season-note-wrap { padding-left: 0; }
     }
 
     .season-row.active-season {
@@ -1249,6 +1266,9 @@
         if (p.seasons.length === 0) p.seasons = [[]];
       }
 
+      p.seasonNotes = Array.from({ length: p.seasons.length }, (_, i) => (Array.isArray(p.seasonNotes) && p.seasonNotes[i]) ? String(p.seasonNotes[i]) : '');
+      p.seasonShowNotes = Array.from({ length: p.seasons.length }, (_, i) => Boolean((Array.isArray(p.seasonShowNotes) && p.seasonShowNotes[i]) || (p.seasonNotes[i] && p.seasonNotes[i].trim())));
+
       return p;
     }
 
@@ -1499,34 +1519,56 @@
       const container = document.getElementById('seasons-container');
       container.innerHTML = project.seasons.map((line, sIdx) => {
         const isActive = sIdx === activeSeasonIndex;
+        const sNote = (project.seasonNotes && project.seasonNotes[sIdx]) || '';
+        const sShowNote = Boolean((project.seasonShowNotes && project.seasonShowNotes[sIdx]) || (sNote && sNote.trim()));
         return `
           <div class="season-row ${isActive ? 'active-season' : ''}" onclick="selectSeason(${sIdx})">
-            <span class="season-label">
-              ${isActive ? '●' : '○'} Temporada ${sIdx + 1}
-            </span>
-            <div class="season-blocks" data-season-idx="${sIdx}">
-              ${line.map((secId, bIdx) => {
-                const sec = getSectionById(project, secId);
-                if (!sec) return '';
-                return `
-                  <div class="block-pill ${sec.chipClass}" data-season="${sIdx}" data-index="${bIdx}" data-sec-id="${escapeHtml(secId)}" onclick="event.stopPropagation()">
-                    <button
-                      type="button"
-                      class="drag-handle"
-                      aria-label="Reordenar bloque ${escapeHtml(sec.name)} en Temporada ${sIdx + 1}"
-                      onkeydown="handleBlockKeyReorder(event, ${sIdx}, ${bIdx})"
-                    >
-                      <span class="drag-grip" aria-hidden="true">⋮⋮</span>
-                      <span>${escapeHtml(sec.name)}</span>
-                    </button>
-                    <button type="button" class="rm-btn" title="Quitar" onclick="removeBlockFromSeason(${sIdx}, ${bIdx})">✕</button>
-                  </div>
-                `;
-              }).join('')}
+            <div class="season-row-main">
+              <span class="season-label">
+                ${isActive ? '●' : '○'} Temporada ${sIdx + 1}
+              </span>
+              <div class="season-blocks" data-season-idx="${sIdx}">
+                ${line.map((secId, bIdx) => {
+                  const sec = getSectionById(project, secId);
+                  if (!sec) return '';
+                  return `
+                    <div class="block-pill ${sec.chipClass}" data-season="${sIdx}" data-index="${bIdx}" data-sec-id="${escapeHtml(secId)}" onclick="event.stopPropagation()">
+                      <button
+                        type="button"
+                        class="drag-handle"
+                        aria-label="Reordenar bloque ${escapeHtml(sec.name)} en Temporada ${sIdx + 1}"
+                        onkeydown="handleBlockKeyReorder(event, ${sIdx}, ${bIdx})"
+                      >
+                        <span class="drag-grip" aria-hidden="true">⋮⋮</span>
+                        <span>${escapeHtml(sec.name)}</span>
+                      </button>
+                      <button type="button" class="rm-btn" title="Quitar" onclick="removeBlockFromSeason(${sIdx}, ${bIdx})">✕</button>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              <div style="display: flex; gap: 4px; align-items: center;" onclick="event.stopPropagation()">
+                <button type="button" class="ds-btn ds-btn-secondary sm" onclick="toggleSeasonNote(${sIdx})">
+                  ${sShowNote ? 'Nota' : '+ Nota'}
+                </button>
+                <button type="button" class="ds-btn ds-btn-ghost sm" onclick="removeSeason(${sIdx})">
+                  Eliminar
+                </button>
+              </div>
             </div>
-            <button type="button" class="ds-btn ds-btn-ghost sm" onclick="event.stopPropagation(); removeSeason(${sIdx})">
-              Eliminar
-            </button>
+            ${sShowNote ? `
+              <div class="season-note-wrap" onclick="event.stopPropagation()">
+                <input
+                  type="text"
+                  id="season-note-in-${sIdx}"
+                  class="block-note-input"
+                  value="${escapeHtml(sNote)}"
+                  placeholder="Nota para Temporada ${sIdx + 1}..."
+                  oninput="updateSeasonNote(${sIdx}, this.value)"
+                >
+                <button type="button" class="measure-del-btn" onclick="clearSeasonNote(${sIdx})" title="Quitar nota de la temporada">✕</button>
+              </div>
+            ` : ''}
           </div>
         `;
       }).join('');
@@ -2007,6 +2049,10 @@
       const p = getProj();
       if (!p) return;
       p.seasons.push([]);
+      if (!Array.isArray(p.seasonNotes)) p.seasonNotes = [];
+      if (!Array.isArray(p.seasonShowNotes)) p.seasonShowNotes = [];
+      p.seasonNotes.push('');
+      p.seasonShowNotes.push(false);
       activeSeasonIndex = p.seasons.length - 1;
       saveState();
     }
@@ -2016,10 +2062,53 @@
       if (!p) return;
       pushUndoSnapshot(`Temporada ${sIdx + 1} eliminada`);
       p.seasons.splice(sIdx, 1);
-      if (p.seasons.length === 0) p.seasons.push([]);
+      if (Array.isArray(p.seasonNotes)) p.seasonNotes.splice(sIdx, 1);
+      if (Array.isArray(p.seasonShowNotes)) p.seasonShowNotes.splice(sIdx, 1);
+      if (p.seasons.length === 0) {
+        p.seasons.push([]);
+        p.seasonNotes = [''];
+        p.seasonShowNotes = [false];
+      }
       if (activeSeasonIndex >= p.seasons.length) {
         activeSeasonIndex = Math.max(0, p.seasons.length - 1);
       }
+      saveState();
+    }
+
+    function toggleSeasonNote(sIdx) {
+      const p = getProj();
+      if (!p) return;
+      if (!Array.isArray(p.seasonNotes)) p.seasonNotes = Array(p.seasons.length).fill('');
+      if (!Array.isArray(p.seasonShowNotes)) p.seasonShowNotes = Array(p.seasons.length).fill(false);
+      p.seasonShowNotes[sIdx] = !p.seasonShowNotes[sIdx];
+      saveState();
+      if (p.seasonShowNotes[sIdx]) {
+        setTimeout(() => {
+          const el = document.getElementById(`season-note-in-${sIdx}`);
+          if (el) el.focus();
+        }, 20);
+      }
+    }
+
+    function updateSeasonNote(sIdx, val) {
+      const p = getProj();
+      if (!p) return;
+      if (!Array.isArray(p.seasonNotes)) p.seasonNotes = Array(p.seasons.length).fill('');
+      if (!Array.isArray(p.seasonShowNotes)) p.seasonShowNotes = Array(p.seasons.length).fill(false);
+      p.seasonNotes[sIdx] = val;
+      p.seasonShowNotes[sIdx] = true;
+      saveState(false);
+      syncPdfPreview();
+    }
+
+    function clearSeasonNote(sIdx) {
+      const p = getProj();
+      if (!p) return;
+      if (p.seasonNotes && p.seasonNotes[sIdx] && p.seasonNotes[sIdx].trim()) {
+        pushUndoSnapshot(`Nota de Temporada ${sIdx + 1} eliminada`);
+      }
+      if (Array.isArray(p.seasonNotes)) p.seasonNotes[sIdx] = '';
+      if (Array.isArray(p.seasonShowNotes)) p.seasonShowNotes[sIdx] = false;
       saveState();
     }
 
@@ -2286,10 +2375,14 @@
           </div>
           ${p.seasons.map((line, idx) => {
             const names = line.map(id => getSectionById(p, id)?.name).filter(Boolean);
+            const sNote = (p.seasonNotes && p.seasonNotes[idx] && p.seasonNotes[idx].trim()) ? p.seasonNotes[idx].trim() : '';
             return `
-              <div style="display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 14px; font-weight: 800;">
-                <span style="font-size: 12px; color: var(--ink-3); min-width: 90px;">Temporada ${idx + 1}:</span>
-                <span>${names.map(escapeHtml).join('   ')}</span>
+              <div style="padding: 3px 0;">
+                <div style="display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 800;">
+                  <span style="font-size: 12px; color: var(--ink-3); min-width: 90px;">Temporada ${idx + 1}:</span>
+                  <span>${names.map(escapeHtml).join('   ')}</span>
+                </div>
+                ${sNote ? `<div style="margin: 2px 0 4px 98px; font-size: 12px; font-weight: 600; color: var(--ink-2); border-left: 2px solid var(--ink-3); padding-left: 8px;">${escapeHtml(sNote)}</div>` : ''}
               </div>
             `;
           }).join('')}
