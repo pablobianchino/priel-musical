@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import handler from './api/projects.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -108,6 +108,14 @@ const server = http.createServer(async (req, res) => {
             req.body = await readJsonBody(req);
         }
         return handler(req, res);
+    }
+
+    // Análisis de canciones: solo en la PC que tiene la carpeta analisis/ instalada
+    if (pathname === '/api/analizar') {
+        const servicio = path.join(__dirname, 'analisis', 'servicio.mjs');
+        if (!fs.existsSync(servicio)) return res.status(404).json({ error: 'Análisis no instalado' });
+        const { atenderAnalisis } = await import(pathToFileURL(servicio).href);
+        return atenderAnalisis(req, res);
     }
 
     // Servir archivos estáticos

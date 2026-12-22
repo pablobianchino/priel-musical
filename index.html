@@ -814,6 +814,36 @@
       border: 0;
     }
 
+    /* IMPORTAR ANÁLISIS DE AUDIO */
+    #import-dialog:modal { max-width: 980px; max-height: 92vh; overflow: auto; }
+    .imp-head { position: sticky; top: -22px; z-index: 2; background: var(--surface); padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .imp-head audio { width: 100%; height: 38px; }
+    .imp-block { border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; margin-top: 10px; }
+    .imp-block.sonando { border-color: var(--teal); }
+    .imp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .imp-row .ds-input { width: 130px; min-height: 30px; }
+    .imp-time { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; margin-right: auto; }
+    .imp-bars { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+    .imp-bar { min-width: 34px; height: 28px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--surface-2); color: var(--ink-2); font: 700 12px var(--font); cursor: pointer; }
+    .imp-bar:hover { border-color: var(--teal); }
+    .imp-bar.inicio { background: var(--teal-50); color: var(--teal-700); }
+    .imp-bar.raro { background: var(--warn-bg); color: var(--warn); }
+    .imp-bar.sonando { background: var(--teal); color: #fff; border-color: var(--teal); }
+    .imp-bar.vuelta { opacity: .45; border-style: dashed; }
+    .imp-rep { align-self: center; font-weight: 800; font-size: 14px; }
+    button.imp-rep { height: 28px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: var(--teal-50); color: var(--teal-700); font-family: var(--font); cursor: pointer; }
+    .imp-bars { user-select: none; }
+    .imp-bar.quitado { opacity: .5; border-style: dashed; color: var(--bad); }
+    .imp-bar.elegido { background: var(--info-bg); color: var(--info); border-color: var(--info); opacity: 1; }
+    .imp-bar.marca { box-shadow: inset 3px 0 0 var(--info); }
+    #import-menu p { margin: 0; padding: 6px 12px; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+    .imp-block.descartado { background: var(--surface-2); }
+    .imp-row .ds-select { width: auto; min-height: 30px; }
+    #import-menu { position: fixed; inset: auto; margin: 0; padding: 4px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--sh-3); }
+    #import-menu button { display: block; width: 100%; padding: 8px 12px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: 600 13px var(--font); text-align: left; cursor: pointer; }
+    #import-menu button:hover, #import-menu button:focus-visible { background: var(--teal-50); outline: none; }
+    .imp-bar:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+
     @media print {
       body * { visibility: hidden; }
       #pdf-preview-content, #pdf-preview-content * { visibility: visible; }
@@ -849,6 +879,9 @@
 
     <button type="button" class="ds-btn ds-btn-secondary block" onclick="openNewSongDialog()">
       + Nueva canción
+    </button>
+    <button type="button" class="ds-btn ds-btn-ghost block" id="import-open" onclick="openImportDialog()">
+      Importar análisis
     </button>
   </aside>
 
@@ -1032,6 +1065,62 @@
         <button type="submit" class="ds-btn ds-btn-primary">Crear canción</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- MODAL NATIVO (<dialog>): IMPORTAR ANÁLISIS DE AUDIO -->
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+      <h3 id="import-title" style="font-size: 18px; font-weight: 800; margin: 0;">Importar análisis</h3>
+      <form method="dialog">
+        <button value="cancel" class="ds-btn ds-btn-secondary sm" aria-label="Cerrar">✕</button>
+      </form>
+    </div>
+    <div class="ds-field">
+      <label for="import-files" id="import-files-label">Elegí el análisis (.analisis.json), el audio y, si querés, la letra (.txt). Pueden ser juntos o de a uno.</label>
+      <input type="file" id="import-files" class="ds-input" style="padding: 6px 12px;" multiple accept=".json,.txt,.mp3,.m4a,.wav,audio/*" onchange="loadImportFiles(this.files)">
+    </div>
+    <div id="import-analyze" hidden style="margin-top: 10px;">
+      <div class="imp-row">
+        <label for="import-meter" style="font-size: 12px; font-weight: 700; color: var(--ink-2);">Compás:</label>
+        <select id="import-meter" class="ds-select">
+          <option value="4">4/4</option>
+          <option value="3">3/4</option>
+          <option value="2">2/4</option>
+          <option value="6">6/8</option>
+          <option value="5">5/4</option>
+          <option value="7">7/8</option>
+        </select>
+        <button type="button" id="import-run" class="ds-btn ds-btn-primary" onclick="analyzeSong()">Analizar canción</button>
+      </div>
+    </div>
+    <p id="import-status" role="status" style="font-size: 13px; color: var(--ink-2); margin: 8px 0;"></p>
+    <div id="import-editor" hidden>
+      <div class="imp-row" style="margin-bottom: 8px;">
+        <input type="text" id="import-name" class="ds-input" style="width: 260px;" placeholder="Nombre de la canción *" aria-label="Nombre de la canción">
+        <input type="text" id="import-singer" class="ds-input" style="width: 200px;" placeholder="Cantante / Banda" aria-label="Intérprete">
+      </div>
+      <div class="imp-head">
+        <div id="import-no-audio" class="imp-row" style="background: var(--warn-bg); color: var(--warn); border-radius: var(--r-sm); padding: 8px 12px; font-weight: 700;">
+          <span style="margin-right: auto;">Falta el audio de la canción para poder escuchar los cortes.</span>
+          <button type="button" class="ds-btn ds-btn-primary sm" onclick="document.getElementById('import-files').click()">Elegir audio</button>
+        </div>
+        <audio id="import-audio" controls hidden></audio>
+        <div class="imp-row" style="margin-top: 6px;">
+          <button type="button" id="import-undo" class="ds-btn ds-btn-secondary sm" onclick="undoImport()">↶ Deshacer cambio</button>
+          <button type="button" id="import-restore" class="ds-btn ds-btn-ghost sm" onclick="restoreImport()">Descartar todos los cambios</button>
+        </div>
+        <div style="font-size: 12px; color: var(--ink-2); margin-top: 6px;">
+          <b>Click</b> en un compás: escuchar desde ahí. <b>Arrastrar</b> sobre varios: repetirlos o eliminarlos. <b>Click derecho</b>: eliminar el compás y más opciones.
+          Dos bloques con el mismo nombre y la misma forma se cargan como uno repetido.
+        </div>
+      </div>
+      <div id="import-blocks"></div>
+      <div id="import-menu" popover role="menu" aria-label="Acciones del compás"></div>
+      <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
+        <button type="button" class="ds-btn ds-btn-secondary" onclick="document.getElementById('import-dialog').close()">Cancelar</button>
+        <button type="button" class="ds-btn ds-btn-primary" onclick="submitImport()">Crear canción</button>
+      </div>
+    </div>
   </dialog>
 
   <!-- MODAL NATIVO (<dialog>): NUEVO BLOQUE DE COMPASES -->
@@ -1285,6 +1374,7 @@
       notes.forEach(n => {
         keySelect.innerHTML += `<option value="${n}">${n}</option><option value="${n}m">${n}m</option>`;
       });
+      detectAnalyzer();
       await loadProjects();
     }
 
@@ -1945,6 +2035,649 @@
       document.getElementById('new-song-dialog').close();
       saveState();
     }
+
+    // ===== IMPORTAR ANÁLISIS DE AUDIO (generado por analisis/analizar.py) =====
+    let imp = null;
+    let impFiles = { url: null, audioName: '', lyrics: '', audio: null };
+    let impAbort = null;
+    let impCanAnalyze = false;
+
+    function openImportDialog() {
+      resetImport();
+      document.getElementById('import-files').value = '';
+      document.getElementById('import-name').value = '';
+      document.getElementById('import-singer').value = '';
+      document.getElementById('import-status').textContent = '';
+      document.getElementById('import-dialog').showModal();
+    }
+
+    function resetImport() {
+      const audio = document.getElementById('import-audio');
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      if (impFiles.url) URL.revokeObjectURL(impFiles.url);
+      imp = null;
+      impAbort?.abort();
+      impAbort = null;
+      impFiles = { url: null, audioName: '', lyrics: '', audio: null };
+      document.getElementById('import-analyze').hidden = true;
+      document.getElementById('import-editor').hidden = true;
+      document.getElementById('import-blocks').innerHTML = '';
+    }
+
+    async function loadImportFiles(fileList) {
+      // Los archivos pueden venir juntos o de a uno (por ejemplo, de carpetas distintas)
+      const files = [...fileList];
+      const status = document.getElementById('import-status');
+      const jsonFile = files.find(f => /\.json$/i.test(f.name));
+      const txtFile = files.find(f => /\.txt$/i.test(f.name));
+      const audioFile = files.find(f => /\.(mp3|m4a|wav|ogg|flac|aac)$/i.test(f.name));
+      if (txtFile) impFiles.lyrics = await txtFile.text();
+      if (audioFile) {
+        if (impFiles.url) URL.revokeObjectURL(impFiles.url);
+        impFiles.url = URL.createObjectURL(audioFile);
+        impFiles.audioName = audioFile.name;
+        impFiles.audio = audioFile;
+        document.getElementById('import-audio').src = impFiles.url;
+      }
+      if (jsonFile) {
+        impAbort?.abort();
+        try {
+          setImportData(JSON.parse(await jsonFile.text()));
+        } catch {
+          status.textContent = 'No pude leer ese análisis: el archivo no tiene el formato esperado.';
+          return;
+        }
+      }
+      if (jsonFile) document.getElementById('import-name').value = '';
+      showImport(jsonFile?.name);
+    }
+
+    function setImportData(data) {
+      const bars = data.compases;
+      const valid = Array.isArray(bars) && bars.length > 0 && bars.every(b =>
+        Number.isFinite(b.inicio) && Number.isFinite(b.fin) && b.fin > b.inicio && Number.isInteger(b.pulsos));
+      if (!valid) throw new Error('formato');
+
+      const counts = {};
+      bars.forEach(b => { counts[b.pulsos] = (counts[b.pulsos] || 0) + 1; });
+      const beats = Number(Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0]);
+
+      const seen = new Set();
+      const blocks = (Array.isArray(data.bloques) ? data.bloques : [])
+        .map(b => ({ start: b.compas_desde - 1, group: b.grupo }))
+        .filter(b => Number.isInteger(b.start) && b.start >= 0 && b.start < bars.length && !seen.has(b.start) && seen.add(b.start))
+        .sort((a, b) => a.start - b.start);
+      if (!blocks.length || blocks[0].start !== 0) blocks.unshift({ start: 0 });
+      blocks.forEach((b, i) => { b.name = `Bloque ${i + 1}`; });
+
+      imp = { bars, beats, blocks, bpm: data.bpm, nextName: blocks.length + 1, stopAt: null, mark: null, pausedAt: null, off: [], history: [] };
+      imp.original = impSnapshot();
+    }
+
+    function showImport(jsonName) {
+      const status = document.getElementById('import-status');
+      const nameInput = document.getElementById('import-name');
+      if (!nameInput.value) nameInput.value = (impFiles.audioName || jsonName || '').replace(/\.(analisis\.json|[^.]+)$/i, '');
+      status.textContent = [
+        imp ? `${imp.bars.length} compases` : (impCanAnalyze ? '' : 'Falta el archivo .analisis.json'),
+        Number.isFinite(imp?.bpm) ? `${Math.round(imp.bpm)} BPM` : '',
+        impFiles.url ? 'audio cargado' : (imp ? 'falta el audio para escuchar los cortes' : 'falta el audio'),
+        impFiles.lyrics ? 'la letra va a la Pizarra' : ''
+      ].filter(Boolean).join(' · ');
+      document.getElementById('import-analyze').hidden = !impCanAnalyze || Boolean(imp) || !impFiles.audio;
+      if (!imp) return;
+      document.getElementById('import-no-audio').style.display = impFiles.url ? 'none' : '';
+      document.getElementById('import-audio').hidden = !impFiles.url;
+      document.getElementById('import-editor').hidden = false;
+      renderImport();
+    }
+
+    // El análisis corre en esta PC (analisis/servicio.mjs). En la app publicada no existe y el botón no aparece.
+    async function detectAnalyzer() {
+      try {
+        const res = await fetch('/api/analizar');
+        impCanAnalyze = res.ok && (await res.json()).disponible === true;
+      } catch {
+        impCanAnalyze = false;
+      }
+      if (!impCanAnalyze) return;
+      document.getElementById('import-open').textContent = 'Analizar canción';
+      document.getElementById('import-title').textContent = 'Analizar canción';
+      document.getElementById('import-files-label').textContent = 'Elegí el audio y, si querés, la letra (.txt). Si ya tenés un .analisis.json, también podés cargarlo.';
+    }
+
+    async function analyzeSong() {
+      if (!impFiles.audio || impAbort) return;
+      const status = document.getElementById('import-status');
+      const run = document.getElementById('import-run');
+      const file = impFiles.audio;
+      const ctrl = new AbortController();
+      impAbort = ctrl;
+      run.disabled = true;
+      document.getElementById('import-files').disabled = true;
+      let stage = 'Enviando el audio';
+      const t0 = Date.now();
+      const tick = () => { status.textContent = `${stage}… ${impTime((Date.now() - t0) / 1000)} · Puede tardar unos minutos. Si cerrás esta ventana se cancela.`; };
+      tick();
+      const timer = setInterval(tick, 1000);
+      let message = '';
+      try {
+        const ext = file.name.split('.').pop().toLowerCase();
+        const res = await fetch(`/api/analizar?ext=${ext}&pulsos=${document.getElementById('import-meter').value}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: file,
+          signal: ctrl.signal
+        });
+        if (!res.ok) throw new Error((await res.json()).error);
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let rest = '';
+        let result = null;
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const lines = (rest + value).split('\n');
+          rest = lines.pop();
+          for (const line of lines.filter(Boolean)) {
+            const msg = JSON.parse(line);
+            if (msg.error) throw new Error(msg.error);
+            if (msg.etapa) { stage = msg.etapa; tick(); }
+            if (msg.resultado) result = msg.resultado;
+          }
+        }
+        if (ctrl.signal.aborted) return;
+        if (!result) throw new Error('El análisis se cortó antes de terminar.');
+        setImportData(result);
+      } catch (e) {
+        if (ctrl.signal.aborted) return;
+        message = e.message || 'No se pudo analizar la canción.';
+      } finally {
+        clearInterval(timer);
+        run.disabled = false;
+        document.getElementById('import-files').disabled = false;
+        if (impAbort === ctrl) impAbort = null;
+      }
+      if (message) status.textContent = message;
+      else showImport();
+    }
+
+    function impEnd(i) {
+      return i + 1 < imp.blocks.length ? imp.blocks[i + 1].start : imp.bars.length;
+    }
+
+    // El último compás suele quedar cortado por el final del audio: no cuenta como irregular
+    function impOddBar(b) {
+      return b < imp.bars.length - 1 && imp.bars[b].pulsos !== imp.beats;
+    }
+
+    function impTime(t) {
+      return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+    }
+
+    function renderImport() {
+      const { blocks, bars } = imp;
+      const { url } = impFiles;
+      document.getElementById('import-undo').disabled = !imp.history.length;
+      document.getElementById('import-restore').disabled = impSnapshot() === imp.original;
+      document.getElementById('import-blocks').innerHTML = blocks.map((b, i) => {
+        const end = impEnd(i);
+        const time = `<span class="imp-time">${impTime(bars[b.start].inicio)} – ${impTime(bars[end - 1].fin)}</span>`;
+        if (b.skip) {
+          return `
+          <div class="imp-block descartado" data-block="${i}">
+            <div class="imp-row">
+              <b>${escapeHtml(b.name)}</b><span class="ds-chip">Eliminado</span>${time}
+              <button type="button" class="ds-btn ds-btn-ghost sm" data-act="skip" data-i="${i}">Recuperar</button>
+            </div>
+          </div>`;
+        }
+        const twin = b.group == null ? -1 : blocks.findIndex(o => o.group === b.group);
+        const reps = impReps(i).map(r => ({ ...r, live: impLive(r.from, r.to) }));
+        const cells = [];
+        let n = 0;
+        for (let k = b.start; k < end; k++) {
+          if (imp.off.includes(k)) {
+            cells.push(`<button type="button" class="imp-bar quitado" data-act="seek" data-i="${i}" data-bar="${k}" title="Compás eliminado (${impTime(bars[k].inicio)}). Click derecho para recuperarlo" aria-label="Compás eliminado">✕</button>`);
+            continue;
+          }
+          n++;
+          const odd = impOddBar(k);
+          const r = reps.find(x => k >= x.from && k < x.to);
+          const nth = r ? r.live.indexOf(k) : -1;
+          const len = r ? r.live.length / r.times : 0;
+          if (nth === 0) cells.push('<span class="imp-rep">[|</span>');
+          cells.push(`<button type="button" class="imp-bar ${n === 1 ? 'inicio' : ''} ${odd ? 'raro' : ''} ${r && nth >= len ? 'vuelta' : ''} ${k === imp.mark ? 'marca' : ''}" data-act="seek" data-i="${i}" data-bar="${k}"
+            title="Escuchar desde acá (${impTime(bars[k].inicio)})${odd ? ` · ${bars[k].pulsos} pulsos` : ''}">${n}${odd ? `·${bars[k].pulsos}p` : ''}</button>`);
+          if (r && nth === len - 1) cells.push(`<button type="button" class="imp-rep" data-act="unrep" data-i="${i}" data-from="${r.from}" title="Quitar esta repetición" aria-label="Quitar la repetición por ${r.times}">|] x${r.times} ✕</button>`);
+        }
+        const kept = impShape(i).size;
+        const total = n;
+        return `
+          <div class="imp-block" data-block="${i}">
+            <div class="imp-row">
+              <input type="text" class="ds-input" data-act="name" data-i="${i}" value="${escapeHtml(b.name)}" aria-label="Nombre del bloque ${i + 1}">
+              <span class="ds-chip teal">${kept === total ? `${total} compases` : `${total} → ${kept} compases`}</span>
+              ${twin >= 0 && twin < i ? `<span class="ds-chip vio">Parecido a ${escapeHtml(blocks[twin].name)}</span>` : ''}
+              ${time}
+              <button type="button" class="ds-btn ds-btn-secondary sm" style="min-width: 92px;" data-act="play" data-i="${i}" ${url ? '' : 'disabled'}>▶ Escuchar</button>
+              <button type="button" class="ds-btn ds-btn-secondary sm" data-act="repAll" data-i="${i}" ${total > 1 ? '' : 'disabled'}>Repetir todo</button>
+              ${i ? `
+              <button type="button" class="ds-btn ds-btn-secondary sm" data-act="earlier" data-i="${i}" title="Empezar un compás antes" ${b.start - 1 > blocks[i - 1].start ? '' : 'disabled'}>← 1</button>
+              <button type="button" class="ds-btn ds-btn-secondary sm" data-act="later" data-i="${i}" title="Empezar un compás después" ${b.start + 1 < end ? '' : 'disabled'}>1 →</button>
+              <button type="button" class="ds-btn ds-btn-ghost sm" data-act="join" data-i="${i}" ${blocks[i - 1].skip ? 'disabled' : ''}>Unir con el anterior</button>` : ''}
+              <button type="button" class="ds-btn ds-btn-ghost sm" style="color: var(--bad);" data-act="skip" data-i="${i}">Eliminar</button>
+            </div>
+            <div class="imp-bars">${cells.join('')}</div>
+          </div>`;
+      }).join('');
+      highlightImport();
+    }
+
+    function highlightImport() {
+      if (!imp) return;
+      const audio = document.getElementById('import-audio');
+      const t = audio.currentTime;
+      if (imp.stopAt !== null && t >= imp.stopAt) {
+        audio.pause();
+        imp.stopAt = null;
+      }
+      const bar = impFiles.url && t > 0 ? imp.bars.findIndex(b => t >= b.inicio - 0.02 && t < b.fin - 0.02) : -1;
+      document.querySelectorAll('#import-blocks .sonando').forEach(el => el.classList.remove('sonando'));
+      const cell = bar < 0 ? null : document.querySelector(`#import-blocks [data-bar="${bar}"]`);
+      if (cell) {
+        cell.classList.add('sonando');
+        cell.closest('.imp-block').classList.add('sonando');
+      }
+      const current = impPlayingBlock();
+      document.querySelectorAll('#import-blocks [data-act="play"]').forEach(btn => {
+        const mine = Number(btn.dataset.i) === current;
+        const label = mine && !audio.paused ? '❚❚ Pausar' : (mine && imp.pausedAt === current ? '▶ Seguir' : '▶ Escuchar');
+        if (btn.textContent !== label) btn.textContent = label;
+      });
+    }
+
+    // Bloque en el que está parado el audio (-1 si todavía no se reprodujo nada)
+    function impPlayingBlock() {
+      const t = document.getElementById('import-audio').currentTime;
+      if (!impFiles.url || t === 0) return -1;
+      return imp.blocks.findIndex((b, i) => t >= imp.bars[b.start].inicio - 0.02 && t < imp.bars[impEnd(i) - 1].fin - 0.02);
+    }
+
+    function toggleImportBlock(i) {
+      const audio = document.getElementById('import-audio');
+      const here = impPlayingBlock() === i;
+      if (here && !audio.paused) {
+        imp.pausedAt = i;
+        audio.pause();
+      } else if (here && imp.pausedAt === i) {
+        imp.stopAt = imp.bars[impEnd(i) - 1].fin;
+        audio.play();
+        requestAnimationFrame(watchImportStop);
+      } else {
+        playImport(imp.blocks[i].start, impEnd(i));
+      }
+    }
+
+    // "timeupdate" avisa pocas veces por segundo; esto frena justo al final del bloque
+    function watchImportStop() {
+      if (!imp || imp.stopAt === null) return;
+      highlightImport();
+      requestAnimationFrame(watchImportStop);
+    }
+
+    // ----- Deshacer cambios del importador -----
+    function impSnapshot() {
+      return JSON.stringify({ blocks: imp.blocks, off: imp.off });
+    }
+
+    function impRestore(snapshot) {
+      const { blocks, off } = JSON.parse(snapshot);
+      Object.assign(imp, { blocks, off, mark: null });
+    }
+
+    function impChange(fn) {
+      const before = impSnapshot();
+      fn();
+      // Si al mover cortes o eliminar compases una repetición ya no cierra, se quita
+      imp.blocks.forEach((b, i) => { if (b.reps) b.reps = impReps(i); });
+      if (impSnapshot() !== before) imp.history.push(before);
+      renderImport();
+    }
+
+    function undoImport() {
+      if (!imp?.history.length) return;
+      impRestore(imp.history.pop());
+      renderImport();
+    }
+
+    function restoreImport() {
+      // También se puede deshacer
+      if (imp) impChange(() => impRestore(imp.original));
+    }
+
+    // Compases que siguen en pie (sin los eliminados, imp.off)
+    function impLive(from, to) {
+      const live = [];
+      for (let k = from; k < to; k++) if (!imp.off.includes(k)) live.push(k);
+      return live;
+    }
+
+    // ----- Repeticiones: b.reps = [{ from, to, times }] en compases de la canción -----
+    function impReps(i) {
+      const { start, reps = [] } = imp.blocks[i];
+      const end = impEnd(i);
+      return reps.filter(r => {
+        const span = impLive(r.from, r.to).length;
+        return r.from >= start && r.to <= end && span > 0 && span % r.times === 0;
+      }).sort((x, y) => x.from - y.from);
+    }
+
+    // Cómo queda escrito el bloque, sin compases eliminados y con las vueltas plegadas
+    function impShape(i) {
+      const reps = impReps(i);
+      const marks = [];
+      const pos = [];
+      let at = 0;
+      for (let k = imp.blocks[i].start; k < impEnd(i);) {
+        const r = reps.find(x => x.from === k);
+        if (!r) {
+          if (!imp.off.includes(k)) pos.push({ bar: k, at: at++, turn: 0 });
+          k++;
+          continue;
+        }
+        const live = impLive(r.from, r.to);
+        const len = live.length / r.times;
+        live.forEach((bar, j) => pos.push({ bar, at: at + j % len, turn: Math.floor(j / len) + 1 }));
+        marks.push({ first: at, last: at + len - 1, times: r.times });
+        at += len;
+        k = r.to;
+      }
+      return { size: at, marks, pos, key: JSON.stringify([at, marks]) };
+    }
+
+    function playImport(fromBar, toBar) {
+      if (!impFiles.url) return;
+      const audio = document.getElementById('import-audio');
+      audio.currentTime = imp.bars[fromBar].inicio;
+      imp.stopAt = imp.bars[toBar - 1].fin;
+      audio.play();
+      requestAnimationFrame(watchImportStop);
+    }
+
+    function handleImportClick(e) {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn || !imp) return;
+      const i = Number(btn.dataset.i);
+      const { blocks } = imp;
+      const act = btn.dataset.act;
+      if (act === 'play') return toggleImportBlock(i);
+      if (act === 'seek') return playImport(Number(btn.dataset.bar), impEnd(i));
+      if (act === 'repAll') {
+        const r = btn.getBoundingClientRect();
+        return openRangeMenu(i, blocks[i].start, impEnd(i), r.left, r.bottom + 4);
+      }
+      impChange(() => {
+        if (act === 'earlier') blocks[i].start--;
+        if (act === 'later') blocks[i].start++;
+        if (act === 'join') {
+          blocks[i - 1].reps = [...(blocks[i - 1].reps || []), ...(blocks[i].reps || [])];
+          blocks.splice(i, 1);
+        }
+        if (act === 'skip') blocks[i].skip = !blocks[i].skip;
+        if (act === 'unrep') blocks[i].reps = blocks[i].reps.filter(r => r.from !== Number(btn.dataset.from));
+      });
+      document.querySelector(`#import-blocks [data-act="${act}"][data-i="${i}"]`)?.focus();
+    }
+
+    // ----- Selección de compases arrastrando -----
+    let impDrag = null;
+
+    function paintImportRange(from, to) {
+      document.querySelectorAll('#import-blocks .imp-bar').forEach(el => {
+        const k = Number(el.dataset.bar);
+        el.classList.toggle('elegido', k >= from && k < to);
+      });
+    }
+
+    function startImportDrag(e) {
+      const cell = e.target.closest('.imp-bar');
+      if (!cell || e.button !== 0 || e.pointerType === 'touch') return;
+      const bar = Number(cell.dataset.bar);
+      impDrag = { i: Number(cell.dataset.i), anchor: bar, from: bar, to: bar + 1 };
+    }
+
+    function moveImportDrag(e) {
+      const cell = e.target.closest('.imp-bar');
+      if (!impDrag || !cell || Number(cell.dataset.i) !== impDrag.i) return;
+      const bar = Number(cell.dataset.bar);
+      impDrag.from = Math.min(impDrag.anchor, bar);
+      impDrag.to = Math.max(impDrag.anchor, bar) + 1;
+      if (impDrag.to - impDrag.from > 1) paintImportRange(impDrag.from, impDrag.to);
+      else paintImportRange(-1, -1);
+    }
+
+    function endImportDrag(e) {
+      const d = impDrag;
+      impDrag = null;
+      if (!d || !imp || d.to - d.from < 2) return;
+      // Después de este evento: si no, el navegador cierra el menú apenas se abre
+      setTimeout(() => { if (imp) openRangeMenu(d.i, d.from, d.to, e.clientX, e.clientY + 8); }, 0);
+    }
+
+    // ----- Menú -----
+    function showImportMenu(html, x, y) {
+      const menu = document.getElementById('import-menu');
+      menu.innerHTML = html;
+      if (!menu.matches(':popover-open')) menu.showPopover();
+      menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
+      menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
+      menu.querySelector('button')?.focus();
+    }
+
+    function impMenuItem(act, label, data) {
+      const attrs = Object.entries(data).map(([k, v]) => `data-${k}="${v}"`).join(' ');
+      return `<button type="button" role="menuitem" data-act="${act}" ${attrs}>${label}</button>`;
+    }
+
+    function openRangeMenu(i, from, to, x, y) {
+      const { start } = imp.blocks[i];
+      const span = impLive(from, to).length;
+      const first = impLive(start, from).length + 1;
+      const rest = impLive(start, impEnd(i)).length - span;
+      const bars = n => `${n} ${n === 1 ? 'compás' : 'compases'}`;
+      const options = [2, 3, 4, 5, 6, 7, 8].filter(n => span && span % n === 0);
+      paintImportRange(from, to);
+      showImportMenu(
+        `<p>${span ? `Compases ${first} al ${first + span - 1} (${span})` : 'Compases eliminados'}</p>` +
+        options.map(n => impMenuItem('repeat', `${n} vueltas de ${bars(span / n)}`, { i, from, to, times: n })).join('') +
+        (options.length || !span ? '' : '<p style="color: var(--warn);">No se divide en vueltas iguales</p>') +
+        (impFiles.url ? impMenuItem('hear', '▶ Escuchar la selección', { i, from, to }) : '') +
+        (span && rest ? impMenuItem('off', `Eliminar ${span === 1 ? 'este compás' : `estos ${span} compases`}`, { i, from, to }) : '') +
+        (to - from > span ? impMenuItem('on', 'Recuperar los eliminados', { i, from, to }) : ''),
+        x, y);
+    }
+
+    function openImportMenu(e) {
+      const cell = e.target.closest('.imp-bar');
+      if (!cell || !imp) return;
+      e.preventDefault();
+      impDrag = null;
+      const bar = Number(cell.dataset.bar);
+      const i = Number(cell.dataset.i);
+      const b = imp.blocks[i];
+      if (imp.off.includes(bar)) {
+        const box = cell.getBoundingClientRect();
+        return showImportMenu(impMenuItem('on', 'Recuperar este compás', { i, from: bar, to: bar + 1 }), e.clientX || box.left, e.clientY || box.bottom);
+      }
+      const inside = impReps(i).find(r => bar >= r.from && bar < r.to);
+      const canEnd = imp.mark !== null && imp.mark >= b.start && imp.mark < bar;
+      const html =
+        (canEnd ? impMenuItem('markEnd', `La repetición termina acá (desde el ${impLive(b.start, imp.mark).length + 1})`, { i, bar }) : '') +
+        (bar < impEnd(i) - 1 ? impMenuItem('markStart', 'La repetición empieza acá', { i, bar }) : '') +
+        (inside ? impMenuItem('unrep', 'Quitar esta repetición', { i, from: inside.from }) : '') +
+        (bar !== b.start ? impMenuItem('cut', 'Empezar un bloque acá', { i, bar }) : '') +
+        (impLive(b.start, impEnd(i)).length > 1 ? impMenuItem('off', 'Eliminar este compás', { i, from: bar, to: bar + 1 }) : '');
+      if (!html) return;
+      // Con el teclado no hay posición del mouse: se abre junto al compás
+      const r = cell.getBoundingClientRect();
+      showImportMenu(html, e.clientX || r.left, e.clientY || r.bottom);
+    }
+
+    function handleImportMenu(e) {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn || !imp) return;
+      const { act } = btn.dataset;
+      const [i, bar, from, to, times] = ['i', 'bar', 'from', 'to', 'times'].map(k => Number(btn.dataset[k]));
+      const b = imp.blocks[i];
+      if (act === 'markEnd') {
+        const r = btn.getBoundingClientRect();
+        const first = imp.mark;
+        imp.mark = null;
+        renderImport();
+        return openRangeMenu(i, first, bar + 1, r.left, r.top);
+      }
+      document.getElementById('import-menu').hidePopover();
+      if (act === 'hear') return playImport(from, to);
+      if (act === 'markStart') {
+        imp.mark = bar;
+        return renderImport();
+      }
+      impChange(() => {
+        if (act === 'repeat') {
+          // La nueva reemplaza a las que pisa
+          b.reps = [...(b.reps || []).filter(r => r.to <= from || r.from >= to), { from, to, times }];
+        }
+        if (act === 'unrep') b.reps = b.reps.filter(r => r.from !== from);
+        if (act === 'off') imp.off = [...new Set([...imp.off, ...impLive(from, to)])].sort((x, y) => x - y);
+        if (act === 'on') imp.off = imp.off.filter(k => k < from || k >= to);
+        if (act === 'off' && imp.off.includes(imp.mark)) imp.mark = null;
+        if (act === 'cut') {
+          imp.blocks.push({ start: bar, name: `Bloque ${imp.nextName++}`, reps: b.reps });
+          imp.blocks.sort((x, y) => x.start - y.start);
+        }
+      });
+    }
+
+    function submitImport() {
+      const nameInput = document.getElementById('import-name');
+      const name = nameInput.value.trim();
+      if (!name) {
+        document.getElementById('import-status').textContent = 'Poné el nombre de la canción.';
+        nameInput.focus();
+        return;
+      }
+      const used = imp.blocks.map((b, i) => i).filter(i => !imp.blocks[i].skip && impShape(i).size > 0);
+      if (!used.length) {
+        document.getElementById('import-status').textContent = 'Eliminaste todos los bloques: recuperá al menos uno.';
+        return;
+      }
+      const id = Date.now();
+      const time = { 2: '2/4', 3: '3/4', 5: '5/4', 6: '6/8', 7: '7/8' }[imp.beats] || '4/4';
+      const beatsCount = getBeatsCountFromTime(time);
+      const sections = [];
+      const season = [];
+
+      const shapes = {};
+      used.forEach(i => {
+        const b = imp.blocks[i];
+        const shape = impShape(i);
+        let blockName = b.name.trim() || `Bloque ${i + 1}`;
+        // Mismo nombre con otra forma (compases o repetición): variante (A')
+        let sec = sections.find(s => s.name === blockName);
+        while (sec && shapes[sec.id] !== shape.key) {
+          blockName += "'";
+          sec = sections.find(s => s.name === blockName);
+        }
+        if (!sec) {
+          sec = {
+            id: `sec-${id}-${sections.length}`,
+            name: blockName,
+            chipClass: chipPalette[sections.length % chipPalette.length],
+            collapsed: false,
+            note: '',
+            measures: Array.from({ length: shape.size }, (_, k) => {
+              const closes = shape.marks.find(m => m.last === k);
+              return {
+                startBar: shape.marks.some(m => m.first === k) ? 'bracket' : (k === 0 ? 'double' : 'none'),
+                endBar: closes ? 'bracket' : (k === shape.size - 1 ? 'double' : 'none'),
+                repeatTimes: closes?.times || 2,
+                beats: Array(beatsCount).fill('')
+              };
+            })
+          };
+          shapes[sec.id] = shape.key;
+          sections.push(sec);
+        }
+        season.push(sec.id);
+        const turn = season.filter(x => x === sec.id).length;
+        shape.pos.forEach(({ bar, at, turn: round }) => {
+          if (!impOddBar(bar)) return;
+          const extra = [turn > 1 ? `vez ${turn}` : '', round ? `vuelta ${round}` : ''].filter(Boolean).join(', ');
+          sec.note = [sec.note, `Compás ${at + 1}${extra ? ` (${extra})` : ''}: ${imp.bars[bar].pulsos} pulsos`].filter(Boolean).join(' · ');
+        });
+      });
+
+      const project = normalizeProject({
+        id,
+        name,
+        meta: { singer: document.getElementById('import-singer').value.trim(), key: '', time },
+        pizarra: escapeHtml(impFiles.lyrics.replace(/^\uFEFF/, '').trim()).replace(/\r?\n/g, '<br>'),
+        includePizarraInPdf: false,
+        sections,
+        seasons: [season],
+        transposeOffset: 0
+      });
+      pushUndoSnapshot(`Canción "${name}" importada`);
+      projects.push(project);
+      activeId = id;
+      activeSeasonIndex = 0;
+      activeTab = 'score';
+      document.getElementById('import-dialog').close();
+      saveState();
+    }
+
+    document.getElementById('import-dialog').addEventListener('close', resetImport);
+    document.getElementById('import-blocks').addEventListener('click', handleImportClick);
+    document.getElementById('import-blocks').addEventListener('contextmenu', openImportMenu);
+    document.getElementById('import-menu').addEventListener('click', handleImportMenu);
+    document.getElementById('import-menu').addEventListener('toggle', (e) => {
+      if (e.newState === 'closed') paintImportRange(-1, -1);
+    });
+    document.getElementById('import-blocks').addEventListener('pointerdown', startImportDrag);
+    document.getElementById('import-blocks').addEventListener('pointerover', moveImportDrag);
+    document.addEventListener('pointerup', endImportDrag);
+    document.addEventListener('pointercancel', () => { impDrag = null; paintImportRange(-1, -1); });
+    // Un cambio de nombre cuenta como un solo paso para deshacer
+    let impNameBefore = null;
+    document.getElementById('import-blocks').addEventListener('focusin', (e) => {
+      if (e.target.dataset.act === 'name') impNameBefore = impSnapshot();
+    });
+    document.getElementById('import-blocks').addEventListener('change', (e) => {
+      if (e.target.dataset.act !== 'name' || !imp || impNameBefore === null) return;
+      if (impNameBefore !== impSnapshot()) imp.history.push(impNameBefore);
+      impNameBefore = impSnapshot();
+      document.getElementById('import-undo').disabled = !imp.history.length;
+      document.getElementById('import-restore').disabled = impSnapshot() === imp.original;
+    });
+    // Ctrl+Z acá deshace en el importador, no en las canciones
+    document.getElementById('import-dialog').addEventListener('keydown', (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
+      e.stopPropagation();
+      if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+      e.preventDefault();
+      undoImport();
+    });
+    document.getElementById('import-blocks').addEventListener('input', (e) => {
+      if (e.target.dataset.act === 'name') imp.blocks[Number(e.target.dataset.i)].name = e.target.value;
+    });
+    document.getElementById('import-audio').addEventListener('timeupdate', highlightImport);
+    document.getElementById('import-audio').addEventListener('pause', highlightImport);
+    document.getElementById('import-audio').addEventListener('play', () => {
+      if (imp) imp.pausedAt = null;
+      highlightImport();
+    });
 
     function deleteProjectHandler(id) {
       const target = projects.find(x => x.id === id);
