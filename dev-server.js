@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import handler from './api/projects.js';
+import accesoHandler, { sesionValida } from './api/acceso.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,16 +29,6 @@ function loadEnvFile() {
 loadEnvFile();
 
 const PORT = process.env.PORT || 3000;
-
-const MIME_TYPES = {
-    '.html': 'text/html; charset=utf-8',
-    '.js': 'application/javascript; charset=utf-8',
-    '.css': 'text/css; charset=utf-8',
-    '.json': 'application/json; charset=utf-8',
-    '.png': 'image/png',
-    '.svg': 'image/svg+xml',
-    '.ico': 'image/x-icon'
-};
 
 function augmentRes(res) {
     res.status = (code) => {
@@ -91,15 +82,26 @@ const server = http.createServer(async (req, res) => {
             });
         }
         if (req.method === 'POST') {
+            if (!sesionValida(req)) return res.status(401).json({ error: 'Falta ingresar la clave de acceso.' });
             const body = await readJsonBody(req);
             if (body && typeof body.databaseUrl === 'string' && body.databaseUrl.trim()) {
                 const cleanUrl = body.databaseUrl.trim();
-                fs.writeFileSync(ENV_PATH, `DATABASE_URL="${cleanUrl}"\n`, 'utf-8');
+                if (/[\r\n"]/.test(cleanUrl)) return res.status(400).json({ error: 'URL inválida' });
+                // Cambia solo la línea de la base: el .env también tiene la clave de acceso y el token
+                const lines = fs.existsSync(ENV_PATH) ? fs.readFileSync(ENV_PATH, 'utf-8').trimEnd().split(/\r?\n/) : [];
+                const kept = lines.filter(line => !/^\s*DATABASE_URL\s*=/.test(line));
+                fs.writeFileSync(ENV_PATH, [...kept, `DATABASE_URL="${cleanUrl}"`, ''].join('\n'), 'utf-8');
                 process.env.DATABASE_URL = cleanUrl;
                 return res.status(200).json({ ok: true });
             }
             return res.status(400).json({ error: 'URL inválida' });
         }
+    }
+
+    // Ingreso con la clave de acceso
+    if (pathname === '/api/acceso') {
+        if (req.method === 'POST') req.body = await readJsonBody(req);
+        return accesoHandler(req, res);
     }
 
     // Endpoint principal de producción /api/projects
@@ -118,16 +120,10 @@ const server = http.createServer(async (req, res) => {
         return atenderAnalisis(req, res);
     }
 
-    // Servir archivos estáticos
-    let filePath = pathname === '/' ? path.join(__dirname, 'index.html') : path.join(__dirname, pathname);
-    if (!filePath.startsWith(__dirname)) {
-        return res.status(403).send('Forbidden');
-    }
-
-    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-        const ext = path.extname(filePath).toLowerCase();
-        res.setHeader('Content-Type', MIME_TYPES[ext] || 'application/octet-stream');
-        fs.createReadStream(filePath).pipe(res);
+    // Solo se sirve la app: en esta carpeta también están el .env y los respaldos de canciones
+    if (pathname === '/' || pathname === '/index.html') {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        fs.createReadStream(path.join(__dirname, 'index.html')).pipe(res);
     } else {
         res.status(404).send('Not Found');
     }

@@ -1166,6 +1166,21 @@
     </form>
   </dialog>
 
+  <!-- MODAL NATIVO (<dialog>): CLAVE DE ACCESO -->
+  <dialog id="access-dialog" class="sm-modal" closedby="none" aria-labelledby="access-title">
+    <h3 id="access-title" style="font-size: 18px; font-weight: 800; margin: 0 0 12px;">Ingresá tu clave</h3>
+    <form onsubmit="submitAccess(event)">
+      <div class="ds-field" style="margin-bottom: 14px;">
+        <label for="access-input">Clave de acceso</label>
+        <input type="password" id="access-input" class="ds-input" autocomplete="current-password" aria-describedby="access-msg" required autofocus>
+        <span id="access-msg" role="status" style="display:block; font-size:13px; color:var(--ink-3); margin-top:6px;"></span>
+      </div>
+      <div style="display: flex; justify-content: flex-end;">
+        <button type="submit" id="access-submit" class="ds-btn ds-btn-primary">Entrar</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- TOAST DE DESHACER (SUITE MANDALA) -->
   <div id="undo-toast" class="undo-toast" role="status" aria-live="polite">
     <span id="undo-toast-text">Elemento eliminado</span>
@@ -1195,6 +1210,8 @@
     let activeTab = 'score';
     let activeSeasonIndex = 0;
     let saveDebounceTimer = null;
+    let serverReady = false; // ya se leyó la lista del servidor en esta visita
+    let accessGranted = true;
     let undoStack = [];
     let undoToastTimer = null;
 
@@ -1378,6 +1395,51 @@
       await loadProjects();
     }
 
+    // Sin sesión se bloquea la app: abrir la copia local y guardarla después pisaría las canciones reales
+    function requestAccess() {
+      accessGranted = false;
+      document.getElementById('access-msg').textContent = serverReady
+        ? 'La sesión venció. Tus últimos cambios se guardan al entrar.'
+        : 'Se pide una vez por dispositivo y dura 90 días.';
+      const dlg = document.getElementById('access-dialog');
+      if (!dlg.open) dlg.showModal();
+    }
+
+    document.getElementById('access-dialog').addEventListener('cancel', (e) => e.preventDefault());
+    document.getElementById('access-dialog').addEventListener('close', (e) => {
+      if (!accessGranted) e.target.showModal();
+    });
+
+    async function submitAccess(e) {
+      e.preventDefault();
+      const input = document.getElementById('access-input');
+      const msg = document.getElementById('access-msg');
+      const btn = document.getElementById('access-submit');
+      btn.disabled = true;
+      msg.textContent = 'Entrando…';
+      try {
+        const res = await fetch('/api/acceso', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clave: input.value })
+        });
+        if (!res.ok) {
+          msg.textContent = (await res.json().catch(() => ({}))).error || 'No se pudo entrar. Probá de nuevo.';
+          input.select();
+          return;
+        }
+        input.value = '';
+        accessGranted = true;
+        document.getElementById('access-dialog').close();
+        if (serverReady) saveState(false);
+        else await loadProjects();
+      } catch {
+        msg.textContent = 'No hay conexión. Probá de nuevo.';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     async function loadProjects() {
       let loadedFromServer = false;
 
@@ -1385,8 +1447,14 @@
 
       try {
         const res = await fetch('/api/projects');
+        if (res.status === 401) {
+          setSyncStatus('warn', 'Falta la clave');
+          requestAccess();
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
+          serverReady = true;
           if (Array.isArray(data)) {
             projects = data.map((p, idx) => normalizeProject(p, idx));
             activeId = projects.length > 0 ? projects[0].id : null;
@@ -1480,6 +1548,9 @@
           });
           if (res.ok) {
             setSyncStatus('ok', 'Sincronizado con Neon');
+          } else if (res.status === 401) {
+            setSyncStatus('warn', 'Falta la clave');
+            requestAccess();
           } else if (res.status === 503) {
             setSyncStatus('warn', 'Guardado local (Configurar Neon)');
           } else {
@@ -3211,6 +3282,8 @@
         if (res.ok) {
           document.getElementById('db-config-dialog').close();
           await loadProjects();
+        } else if (res.status === 401) {
+          requestAccess();
         }
       } catch (err) {
         alert('No se pudo guardar la configuración local.');

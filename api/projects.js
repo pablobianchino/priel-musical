@@ -1,6 +1,12 @@
 import { neon } from '@neondatabase/serverless';
+import { sesionValida } from './acceso.js';
 
 export default async function handler(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!sesionValida(req)) {
+        return res.status(401).json({ error: 'Falta ingresar la clave de acceso.' });
+    }
+
     if (!process.env.DATABASE_URL) {
         return res.status(503).json({
             error: 'DATABASE_URL no configurada en el entorno (.env).',
