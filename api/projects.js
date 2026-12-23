@@ -21,8 +21,7 @@ export default async function handler(req, res) {
         await sql`
             CREATE TABLE IF NOT EXISTS app_state (
                 id INT PRIMARY KEY,
-                data JSONB NOT NULL DEFAULT '[]'::jsonb,
-                updated_at TIMESTAMPTZ DEFAULT NOW()
+                data JSONB NOT NULL DEFAULT '[]'::jsonb
             )
         `;
 
@@ -47,7 +46,7 @@ export default async function handler(req, res) {
             // Solo guarda si la lista sigue como la leyó este dispositivo. Si otro guardó antes, responde 409
             const saved = base
                 ? await sql`
-                    UPDATE app_state SET data = ${jsonData}::jsonb, updated_at = NOW()
+                    UPDATE app_state SET data = ${jsonData}::jsonb
                     WHERE id = 1 AND md5(data::text) = ${base}
                     RETURNING md5(data::text) AS revision
                 `
