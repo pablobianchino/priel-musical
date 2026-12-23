@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Priel Musical</title>
+  <title>Priel Canciones</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -866,7 +866,7 @@
   <aside class="sidebar">
     <div class="brand-header">
       <div class="brand-icon">P</div>
-      <div class="brand-title">Priel Musical</div>
+      <div class="brand-title">Priel Canciones</div>
     </div>
 
     <div class="ds-field">
@@ -1076,7 +1076,7 @@
       </form>
     </div>
     <div class="ds-field">
-      <label for="import-files" id="import-files-label">Elegí el análisis (.analisis.json), el audio y, si querés, la letra (.txt). Pueden ser juntos o de a uno.</label>
+      <label for="import-files" id="import-files-label">Elegí la canción que descargaste de Priel Análisis Musical (.cancion.json). También podés elegir un análisis (.analisis.json), el audio y, si querés, la letra (.txt). Pueden ser juntos o de a uno.</label>
       <input type="file" id="import-files" class="ds-input" style="padding: 6px 12px;" multiple accept=".json,.txt,.mp3,.m4a,.wav,audio/*" onchange="loadImportFiles(this.files)">
     </div>
     <div id="import-analyze" hidden style="margin-top: 10px;">
@@ -1490,7 +1490,7 @@
           projects = [normalizeProject({
             id: 1,
             name: 'Canción de Ejemplo',
-            meta: { singer: 'Priel Musical', key: 'G', time: '4/4' },
+            meta: { singer: 'Priel Canciones', key: 'G', time: '4/4' },
             pizarra: 'Indicaciones de ensamble:\n- Temporada 1: Entra base suave.',
             includePizarraInPdf: false,
             sections: [
@@ -2155,7 +2155,9 @@
       if (jsonFile) {
         impAbort?.abort();
         try {
-          setImportData(JSON.parse(await jsonFile.text()));
+          const data = JSON.parse(await jsonFile.text());
+          if (data?.tipo === 'priel-cancion') return importSong(data);
+          setImportData(data);
         } catch {
           status.textContent = 'No pude leer ese análisis: el archivo no tiene el formato esperado.';
           return;
@@ -2163,6 +2165,29 @@
       }
       if (jsonFile) document.getElementById('import-name').value = '';
       showImport(jsonFile?.name);
+    }
+
+    // Canción ya editada en Priel Análisis Musical ("Pasar a Priel Canciones"): se agrega al repertorio tal cual
+    function importSong({ cancion, letra }) {
+      if (!cancion?.name || !Array.isArray(cancion.sections) || !cancion.sections.length) throw new Error('formato');
+      const id = Date.now();
+      const ids = new Map(cancion.sections.map((s, i) => [s.id, `sec-${id}-${i}`]));
+      const project = normalizeProject({
+        ...cancion,
+        id,
+        name: String(cancion.name),
+        pizarra: escapeHtml(String(letra || '')).replace(/\r?\n/g, '<br>'),
+        includePizarraInPdf: false,
+        sections: cancion.sections.map(s => ({ ...s, id: ids.get(s.id) })),
+        seasons: (cancion.seasons || []).map(line => line.map(x => ids.get(x)).filter(Boolean))
+      });
+      pushUndoSnapshot(`Canción "${project.name}" importada`);
+      projects.push(project);
+      activeId = id;
+      activeSeasonIndex = 0;
+      activeTab = 'score';
+      document.getElementById('import-dialog').close();
+      saveState();
     }
 
     function setImportData(data) {
@@ -2216,7 +2241,7 @@
       if (!impCanAnalyze) return;
       document.getElementById('import-open').textContent = 'Analizar canción';
       document.getElementById('import-title').textContent = 'Analizar canción';
-      document.getElementById('import-files-label').textContent = 'Elegí el audio y, si querés, la letra (.txt). Si ya tenés un .analisis.json, también podés cargarlo.';
+      document.getElementById('import-files-label').textContent = 'Elegí el audio y, si querés, la letra (.txt). Si ya tenés un .cancion.json o un .analisis.json, también podés cargarlo.';
     }
 
     async function analyzeSong() {

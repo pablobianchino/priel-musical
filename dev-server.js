@@ -130,5 +130,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-    console.log(`Servidor local Priel Musical activo en http://localhost:${PORT}`);
+    console.log(`Servidor local Priel Canciones activo en http://localhost:${PORT}`);
 });
