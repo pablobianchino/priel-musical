@@ -124,6 +124,9 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/' || pathname === '/index.html') {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         fs.createReadStream(path.join(__dirname, 'index.html')).pipe(res);
+    } else if (pathname === '/version.json') {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        fs.createReadStream(path.join(__dirname, 'version.json')).pipe(res);
     } else {
         res.status(404).send('Not Found');
     }
