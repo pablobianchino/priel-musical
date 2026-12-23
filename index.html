@@ -953,10 +953,10 @@
     @media print { .movil #pdf-dialog .pdf-sheet { width: 100%; zoom: 1; } }
 
     .app-version { font-size: 12px; font-weight: 600; color: var(--ink-3); text-align: center; }
-    #update-notice { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 950; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 28px); padding: 10px 14px; border-radius: var(--r-md); background: var(--ink); color: #fff; box-shadow: var(--sh-3); font-weight: 600; }
-    #update-notice[hidden] { display: none; }
-    .movil #update-notice { bottom: auto; top: 8px; }
-    .movil #update-notice .ds-btn { min-height: 44px; }
+    .app-notice { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 950; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 28px); padding: 10px 14px; border-radius: var(--r-md); background: var(--ink); color: #fff; box-shadow: var(--sh-3); font-weight: 600; }
+    .app-notice[hidden] { display: none; }
+    .movil .app-notice { bottom: auto; top: 8px; width: calc(100vw - 28px); justify-content: space-between; }
+    .movil .app-notice .ds-btn { min-height: 44px; }
     /* ENCABEZADO DE PÁGINA DS */
     </style>
 </head>
@@ -1287,8 +1287,14 @@
     </form>
   </dialog>
 
+  <!-- AVISO DE GUARDADO CON VARIOS DISPOSITIVOS -->
+  <div id="sync-notice" class="app-notice" role="status" hidden>
+    <span></span>
+    <button type="button" class="ds-btn ds-btn-primary" onclick="this.parentElement.hidden = true">Entendido</button>
+  </div>
+
   <!-- AVISO DE VERSIÓN NUEVA -->
-  <div id="update-notice" role="status" hidden>
+  <div id="update-notice" class="app-notice" role="status" hidden>
     <span>Hay una versión nueva. Se actualiza sola cuando termines.</span>
     <button type="button" id="update-now" class="ds-btn ds-btn-primary">Actualizar</button>
   </div>
@@ -1317,7 +1323,7 @@
     const flatToSharp = { 'Db': 'C#', 'Eb': 'D#', 'Gb': 'F#', 'Ab': 'G#', 'Bb': 'A#' };
     const chipPalette = ['teal', 'info', 'ok', 'warn', 'vio'];
 
-    const APP_VERSION = 'v1.0';
+    const APP_VERSION = 'v1.1';
 
     let projects = [];
     let activeId = null;
@@ -1549,7 +1555,8 @@
         input.value = '';
         accessGranted = true;
         document.getElementById('access-dialog').close();
-        if (serverReady) saveState(false);
+        if (unsaved) await pushChanges();
+        else if (serverReady) await pullChanges();
         else await loadProjects();
       } catch {
         msg.textContent = 'No hay conexión. Probá de nuevo.';
@@ -1559,6 +1566,13 @@
     }
 
     async function loadProjects() {
+      // Quedaron cambios sin guardar de la visita anterior: se juntan con lo que haya en el servidor
+      if (restorePending()) {
+        render();
+        await pushChanges();
+        return;
+      }
+
       let loadedFromServer = false;
 
       let shouldSeedServer = false;
@@ -1575,6 +1589,7 @@
           serverReady = true;
           if (Array.isArray(data)) {
             projects = data.map((p, idx) => normalizeProject(p, idx));
+            markSynced(projects, res.headers.get('X-Revision'));
             activeId = projects.length > 0 ? projects[0].id : null;
             loadedFromServer = true;
             setSyncStatus('ok', 'Sincronizado con Neon');
@@ -1604,7 +1619,8 @@
           } catch {}
         }
 
-        if (projects.length === 0) {
+        // La canción de ejemplo es solo para una base vacía: si falló la lectura, guardarla ensuciaría la lista
+        if (projects.length === 0 && shouldSeedServer) {
           projects = [normalizeProject({
             id: 1,
             name: 'Canción de Ejemplo',
@@ -1644,6 +1660,14 @@
         }
       }
 
+      if (!loadedFromServer) markSynced(shouldSeedServer ? [] : projects, null);
+      if (!loadedFromServer && !shouldSeedServer) {
+        showSyncNotice('sin-leer', projects.length
+          ? 'No se pudieron leer tus canciones. Esta es la última copia de este dispositivo; se actualiza sola al volver la conexión.'
+          : 'No se pudieron leer tus canciones. Se vuelve a intentar solo; no se perdió nada.');
+        retryRead();
+      }
+
       if (shouldSeedServer) {
         saveState();
       } else {
@@ -1651,36 +1675,224 @@
       }
     }
 
-    function saveState(rerender = true) {
-      localStorage.setItem('priel_data', JSON.stringify(projects));
-      if (rerender) render();
+    // ===== GUARDADO CON VARIOS DISPOSITIVOS =====
+    // Cada guardado dice de qué versión de la lista partió. Si otro dispositivo guardó antes, el servidor
+    // responde 409 y acá se juntan los cambios canción por canción, sin perder ninguno.
+    let revision = null;      // versión de la lista en el servidor
+    let synced = new Map();   // cómo estaba cada canción la última vez que coincidió con el servidor
+    let maybeSaved = [];      // envíos de los que no llegó la respuesta: pueden haberse guardado o no
+    let saving = false;
+    let retryTimer = null;
+    let renderWaiting = false;
 
-      setSyncStatus('info', 'Guardando...');
-      const thisSave = ++saveCount;
-      unsaved = true;
-      clearTimeout(saveDebounceTimer);
-      saveDebounceTimer = setTimeout(async () => {
-        try {
+    // Texto comparable de una canción. Plegar un bloque no cuenta como cambio
+    function songKey(project) {
+      return JSON.stringify(project, (k, v) => {
+        if (k === 'collapsed') return undefined;
+        if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+        return Object.fromEntries(Object.keys(v).sort().map(x => [x, v[x]]));
+      });
+    }
+    const songKeys = (list) => new Map(list.map(p => [p.id, songKey(p)]));
+
+    function markSynced(list, newRevision) {
+      synced = songKeys(list);
+      revision = newRevision;
+    }
+
+    // Los cambios sin guardar sobreviven aunque se cierre la app
+    function rememberPending() {
+      try {
+        localStorage.setItem('priel_data', JSON.stringify(projects));
+        if (!localStorage.getItem('priel_pendiente')) localStorage.setItem('priel_pendiente', JSON.stringify([...synced]));
+      } catch {}
+    }
+
+    function restorePending() {
+      try {
+        const pending = JSON.parse(localStorage.getItem('priel_pendiente') || 'null');
+        const local = JSON.parse(localStorage.getItem('priel_data') || 'null');
+        if (!Array.isArray(pending) || !Array.isArray(local)) return false;
+        projects = local.map((p, idx) => normalizeProject(p, idx));
+        synced = new Map(pending);
+        activeId = projects.length > 0 ? projects[0].id : null;
+        saveCount++;
+        unsaved = true;
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function showSyncNotice(kind, text) {
+      const notice = document.getElementById('sync-notice');
+      notice.dataset.kind = kind;
+      notice.querySelector('span').textContent = text;
+      notice.hidden = false;
+    }
+
+    // Redibujar mientras se escribe cerraría el teclado: se espera a salir del campo
+    function renderWhenIdle() {
+      const el = document.activeElement;
+      const typing = el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && !el.closest('dialog');
+      if (!typing) return render();
+      if (renderWaiting) return;
+      renderWaiting = true;
+      el.addEventListener('focusout', () => setTimeout(() => { renderWaiting = false; renderWhenIdle(); }, 400), { once: true });
+    }
+
+    function mergeSongs(theirs) {
+      const theirKeys = songKeys(theirs);
+      // El guardado anterior llegó pero se perdió la respuesta: lo del servidor es lo que mandó este dispositivo
+      synced = maybeSaved.find(s => s.size === theirKeys.size && [...s].every(([id, k]) => theirKeys.get(id) === k)) || synced;
+      maybeSaved = [];
+
+      const mine = new Map(projects.map(p => [p.id, p]));
+      const result = [];
+      const repeated = [];
+      theirs.forEach((t, i) => {
+        const m = mine.get(t.id);
+        const theirKey = theirKeys.get(t.id);
+        const baseKey = synced.get(t.id);
+        if (!m) {
+          // Borrada acá: se respeta, salvo que en el otro dispositivo sea nueva o la hayan cambiado
+          if (theirKey !== baseKey) result.push(t);
+          return;
+        }
+        const myKey = songKey(m);
+        if (myKey === theirKey || theirKey === baseKey) result.push(m);
+        else if (myKey === baseKey) result.push(t);
+        else {
+          result.push(m, { ...t, id: Date.now() + i, name: `${t.name} (otra versión)` });
+          repeated.push(m.name);
+        }
+      });
+      // Las que no están en el servidor: quedan si son nuevas o se cambiaron acá
+      projects.forEach(m => {
+        if (!theirKeys.has(m.id) && songKey(m) !== synced.get(m.id)) result.push(m);
+      });
+      return { result, repeated };
+    }
+
+    // Trae lo que haya cambiado en otros dispositivos. Devuelve false si no se pudo leer
+    async function pullChanges() {
+      const res = await fetch('/api/projects');
+      if (res.status === 401) { requestAccess(); return false; }
+      if (!res.ok) return false;
+      const data = await res.json();
+      const newRevision = res.headers.get('X-Revision');
+      if (!Array.isArray(data)) { revision = null; return true; }
+      if (serverReady && newRevision && newRevision === revision) return true;
+
+      const theirs = data.map((p, idx) => normalizeProject(p, idx));
+      const before = JSON.stringify([...songKeys(projects)]);
+      const { result, repeated } = mergeSongs(theirs);
+      projects = result;
+      markSynced(theirs, newRevision);
+      serverReady = true;
+      const notice = document.getElementById('sync-notice');
+      if (notice.dataset.kind === 'sin-leer') notice.hidden = true;
+      if (unsaved) {
+        localStorage.removeItem('priel_pendiente');
+        rememberPending();
+      }
+      if (repeated.length) {
+        showSyncNotice('repetida', `Cambiaste ${repeated.map(n => `“${n}”`).join(', ')} en dos dispositivos. Guardé las dos: la del otro dispositivo quedó como “(otra versión)”.`);
+      }
+      if (before !== JSON.stringify([...songKeys(projects)])) {
+        // Deshacer volvería a una lista anterior a los cambios del otro dispositivo
+        undoStack = [];
+        updateUndoButton();
+        document.getElementById('undo-toast').classList.remove('visible');
+        projects.forEach(p => mSeen.add(p.id));
+        if (!getProj()) activeId = projects.length ? projects[0].id : null;
+        renderWhenIdle();
+      }
+      return true;
+    }
+
+    // Los guardados van de a uno: cada uno parte de la versión que dejó el anterior
+    async function pushChanges() {
+      if (saving || !unsaved) return;
+      saving = true;
+      clearTimeout(retryTimer);
+      let failed = false;
+      let sent = null;
+      try {
+        for (let attempt = 0; attempt < 5 && unsaved; attempt++) {
+          const thisSave = saveCount;
+          sent = songKeys(projects);
           const res = await fetch('/api/projects', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ projects })
+            body: JSON.stringify({ projects, base: revision })
           });
-          if (res.ok) {
-            if (thisSave === saveCount) unsaved = false;
-            setSyncStatus('ok', 'Sincronizado con Neon');
-          } else if (res.status === 401) {
+          if (res.status === 401) {
             setSyncStatus('warn', 'Falta la clave');
             requestAccess();
-          } else if (res.status === 503) {
-            setSyncStatus('warn', 'Guardado local (Configurar Neon)');
-          } else {
-            setSyncStatus('bad', 'Guardado local (Error Neon)');
+            return;
           }
-        } catch {
-          setSyncStatus('warn', 'Guardado local (Offline)');
+          if (res.status === 409) {
+            sent = null;
+            if (await pullChanges()) continue;
+            if (!accessGranted) return;
+          }
+          if (!res.ok) { failed = true; if (res.status >= 500) maybeSaved.push(sent); break; }
+          revision = (await res.json()).revision ?? null;
+          synced = sent;
+          maybeSaved = [];
+          serverReady = true;
+          localStorage.removeItem('priel_pendiente');
+          if (thisSave === saveCount) unsaved = false;
+          else rememberPending();
         }
-      }, 300);
+      } catch {
+        failed = true;
+        if (sent) maybeSaved.push(sent);
+      } finally {
+        saving = false;
+      }
+      const notice = document.getElementById('sync-notice');
+      if (failed) {
+        setSyncStatus('warn', 'Guardado local (sin conexión)');
+        showSyncNotice('sin-guardar', 'No se pudo guardar. Tus cambios quedan en este dispositivo y se guardan solos cuando vuelva la conexión.');
+      } else {
+        setSyncStatus('ok', 'Sincronizado con Neon');
+        if (notice.dataset.kind === 'sin-guardar') notice.hidden = true;
+      }
+      if (unsaved) retryTimer = setTimeout(pushChanges, failed ? 15000 : 500);
+    }
+
+    let lastSyncCheck = 0;
+    async function syncNow() {
+      if (updating || !accessGranted || document.visibilityState !== 'visible') return;
+      if (unsaved) return pushChanges();
+      if (saving || Date.now() - lastSyncCheck < 3000) return;
+      lastSyncCheck = Date.now();
+      await pullChanges().catch(() => {});
+    }
+    function retryRead() {
+      setTimeout(async () => {
+        if (serverReady) return;
+        await syncNow();
+        if (!serverReady) retryRead();
+      }, 5000);
+    }
+    window.addEventListener('focus', syncNow);
+    window.addEventListener('online', syncNow);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') syncNow();
+      else if (unsaved) { clearTimeout(saveDebounceTimer); pushChanges(); } // no esperar si se sale de la app
+    });
+
+    function saveState(rerender = true) {
+      if (rerender) render();
+      setSyncStatus('info', 'Guardando...');
+      saveCount++;
+      unsaved = true;
+      rememberPending();
+      clearTimeout(saveDebounceTimer);
+      saveDebounceTimer = setTimeout(pushChanges, 300);
     }
 
     function getProj() {

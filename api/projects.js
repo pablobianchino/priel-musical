@@ -27,21 +27,40 @@ export default async function handler(req, res) {
         `;
 
         if (req.method === 'GET') {
-            const rows = await sql`SELECT data FROM app_state WHERE id = 1`;
+            const rows = await sql`SELECT data, md5(data::text) AS revision FROM app_state WHERE id = 1`;
+            if (rows.length) res.setHeader('X-Revision', rows[0].revision);
             return res.status(200).json(rows.length ? rows[0].data : null);
         }
 
         if (req.method === 'POST') {
-            const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
-            const projects = Array.isArray(body.projects) ? body.projects : [];
-            const jsonData = JSON.stringify(projects);
+            let body = req.body;
+            if (typeof body === 'string') {
+                try { body = JSON.parse(body); } catch { body = null; }
+            }
+            // Un guardado mal formado no puede vaciar la lista
+            if (!Array.isArray(body?.projects) || !body.projects.every(p => p && typeof p === 'object' && p.id != null)) {
+                return res.status(400).json({ error: 'La lista de canciones no es válida.' });
+            }
+            const jsonData = JSON.stringify(body.projects);
+            const base = typeof body.base === 'string' ? body.base : null;
 
-            await sql`
-                INSERT INTO app_state (id, data)
-                VALUES (1, ${jsonData}::jsonb)
-                ON CONFLICT (id) DO UPDATE SET data = ${jsonData}::jsonb
-            `;
-            return res.status(200).json({ success: true });
+            // Solo guarda si la lista sigue como la leyó este dispositivo. Si otro guardó antes, responde 409
+            const saved = base
+                ? await sql`
+                    UPDATE app_state SET data = ${jsonData}::jsonb, updated_at = NOW()
+                    WHERE id = 1 AND md5(data::text) = ${base}
+                    RETURNING md5(data::text) AS revision
+                `
+                : await sql`
+                    INSERT INTO app_state (id, data)
+                    VALUES (1, ${jsonData}::jsonb)
+                    ON CONFLICT (id) DO NOTHING
+                    RETURNING md5(data::text) AS revision
+                `;
+            if (!saved.length) {
+                return res.status(409).json({ error: 'La lista cambió desde otro dispositivo.' });
+            }
+            return res.status(200).json({ success: true, revision: saved[0].revision });
         }
 
         return res.status(405).json({ error: 'Method Not Allowed' });
